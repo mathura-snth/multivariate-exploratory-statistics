@@ -1,0 +1,112 @@
+Description du projet — transcription du cours (corrigée)
+Document associé : Thématiques.docx
+
+[Les passages marqués « [coupure audio] » correspondent aux moments où la connexion a coupé.]
+
+---
+
+PROF : Alors, le projet portera sur les méthodes de réduction de dimensionnalité. D'accord ? L'année dernière, on a déjà vu une façon de faire de la réduction de dimensionnalité : l'ACP (PCA).
+
+ÉTUDIANT : Oui, monsieur.
+
+PROF : D'accord. Il existe plusieurs méthodes de réduction de dimensionnalité. L'ACP, c'est seulement la première, la plus classique. On verra une autre méthode au prochain cours.
+
+Dans le document, il y a plusieurs sujets, c'est-à-dire plusieurs méthodes de réduction de dimensionnalité, et vous devrez en choisir une. Vous devrez former des équipes de cinq personnes et travailler sur ce sujet.
+
+Qu'est-ce que je demande pour ce projet ? À la fin, il faudra faire une présentation. Pendant la période des examens, vous ferez la soutenance de votre projet. Il faut donc préparer des diapos. Vous aurez environ 15 minutes pour présenter et défendre votre projet, puis il y aura 5 minutes de questions. Je vous poserai des questions. C'est bien compris ?
+
+ÉTUDIANTS : C'est compris.
+
+PROF : Cela se fera à la place de ce qui est marqué « examen écrit ». Je ne sais pas encore quand on pourra le faire, vu la situation, mais les soutenances auront lieu quand les examens seront programmés.
+
+ÉTUDIANT : Donc, si je comprends bien, il n'y aura pas d'examen écrit ?
+
+PROF : Oui, il n'y aura pas d'examen écrit, il y aura les soutenances de vos projets. Mais cela se fera au moment des examens. Vu la situation, on ne peut pas prévoir de date exacte, mais vous saurez que ce sera quand les examens seront programmés.
+
+ÉTUDIANT : D'accord, monsieur.
+
+PROF : Maintenant, pour le projet. Il y a des consignes dans le document, ainsi que du matériel (des ressources). Ce matériel est indicatif : cela veut dire que vous devez chercher d'autres ressources vous-mêmes, faire une recherche sur Internet. Chaque équipe va choisir son sujet.
+
+Alors, comment fait-on un projet scientifique ? Ceux qui ont suivi avec moi le cours de méthodes matricielles le savent déjà. Premièrement, il faut trouver une ou plusieurs questions auxquelles répondre. Autrement dit, il vous faut une problématique. Ici, la problématique sera de comparer des méthodes de réduction de dimensionnalité.
+
+Le plan sera le suivant :
+
+1. Introduction.
+
+2. État de l'art. Vous expliquez très brièvement les autres méthodes de réduction de dimensionnalité. Vous allez choisir une méthode et la comparer avec d'autres méthodes ; dans cette deuxième partie, vous présentez donc rapidement les méthodes avec lesquelles vous comparez la méthode choisie. C'est compris ?
+
+ÉTUDIANTS : Oui, monsieur.
+
+PROF : 3. Méthodologie. Là, vous expliquez clairement et en détail la méthode de réduction de dimensionnalité choisie, comme dans un cours : comment elle fonctionne, avec des détails et un peu de mathématiques.
+
+4. Expériences. Pour faire des expériences, il faut trouver des jeux de données. Il y a beaucoup de jeux de données ouverts en ligne, par exemple sur ce site. Vous choisirez un ou deux jeux de données pour comparer votre méthode.
+
+Ensuite, vous ferez une implémentation et, à partir de celle-ci, vous ferez des comparaisons. Vous prenez votre jeu de données et vous trouvez une bonne façon de comparer les méthodes. Une bonne façon de comparer, c'est la visualisation : on réduit les données en deux dimensions et on les visualise. Vous comparez les résultats et vous trouvez des arguments pour dire laquelle de ces méthodes est la meilleure pour la réduction de dimensionnalité.
+
+Sinon, vous pouvez aussi utiliser des modèles de machine learning, par exemple un réseau de neurones, une régression linéaire ou quelque chose de ce genre. En appliquant différentes méthodes de réduction de dimensionnalité, vous verrez laquelle donne les meilleurs résultats de classification à la fin. C'est compris ?
+
+ÉTUDIANT : Pardon, monsieur, une question. Ce que vous avez dit, c'est qu'après la réduction de dimensionnalité, on ajoute un réseau de neurones, c'est ça ?
+
+PROF : Oui, ou une régression linéaire, et vous mesurez la performance : l'accuracy, le F1-score, etc. C'est une façon de comparer.
+
+Quel est le but de la réduction de dimensionnalité ? C'est de réduire le bruit. Donc, si une méthode de réduction de dimensionnalité marche bien, elle devrait donner de meilleurs résultats qu'en utilisant toutes les caractéristiques… [coupure audio]
+
+ÉTUDIANT : Pardon, je n'ai pas bien compris, on n'a pas entendu la fin de votre phrase, ça a coupé.
+
+PROF : Ah d'accord, ça a coupé. Je disais que pour la méthode de réduction de dimensionnalité… [coupure audio]
+
+ÉTUDIANT : Ça coupe encore, on ne vous entend pas.
+
+PROF : Dans l'ACP, la première variable, la première composante principale, contenait la plupart de l'information, et la dernière ne portait pas beaucoup d'information. On a vu qu'on peut se débarrasser des variables qui ne portent pas beaucoup d'information, parce qu'elles correspondent plus ou moins à du bruit.
+
+Donc, pour évaluer les méthodes de réduction de dimensionnalité : vous faites la réduction de dimensionnalité, vous choisissez le nombre de variables, vous passez les nouvelles variables dans un modèle de classification et vous mesurez la performance.
+
+ÉTUDIANT : Monsieur, est-ce que vous pouvez répéter ? Ça a beaucoup coupé, on n'a rien entendu.
+
+PROF : Oui. Premièrement, vous faites la réduction de dimensionnalité. Ensuite, vous choisissez le nombre de variables, et vous passez ces nouvelles variables dans un modèle de classification. Vous mesurez la performance avec les variables réduites et avec les variables originales. Là, vous verrez quelle est la meilleure méthode pour réduire la dimensionnalité.
+
+D'ailleurs, chaque méthode n'est pas bonne pour tous les jeux de données. C'est pour ça qu'il faut aussi comparer sur différents jeux de données. C'est bon ?
+
+ÉTUDIANT : Oui, merci.
+
+PROF : D'accord. Alors, en gros, c'est ça le projet. Vous avez des questions ?
+
+ÉTUDIANT : Juste pour savoir ce qu'il faut rendre : on devra seulement faire des diapos ?
+
+PROF : Des diapos, pas de rapport. Des diapos, et vous allez soutenir le projet.
+
+ÉTUDIANT : D'accord, ça marche. Monsieur, est-ce qu'il y aura un rapport ?
+
+PROF : C'est justement ce à quoi je réfléchis. Vu la situation, peut-être qu'il faudra aussi rendre un rapport. Maximum une trentaine de pages. Je dis maximum trente pages.
+
+ÉTUDIANT : D'accord, merci. Et le nombre de personnes par groupe ?
+
+PROF : Le nombre de personnes par groupe, c'est cinq. Il faut former les groupes et m'envoyer un mail avec le nombre de groupes et les membres de chaque groupe.
+
+ÉTUDIANT : Est-ce qu'on est obligés d'être cinq, ou on peut être quatre ?
+
+PROF : Vous pouvez être quatre, mais comme on est une quarantaine, les soutenances vont durer toute la journée. C'est donc mieux d'être cinq.
+
+ÉTUDIANT : D'accord, merci.
+
+PROF : Vous avez d'autres questions ?
+
+ÉTUDIANT : Pour moi, c'est bon.
+
+ÉTUDIANT : On peut faire des groupes de six personnes ?
+
+PROF : Pardon, je n'ai pas compris.
+
+ÉTUDIANT : On peut faire des groupes de six personnes ?
+
+PROF : Exceptionnellement, oui. Mais si vous faites un groupe plus grand, il faudra fournir un peu plus de travail, faire plus de comparaisons. Et évidemment, toutes les personnes doivent connaître le projet en entier.
+
+ÉTUDIANT : Notre prochain cours, c'est lundi prochain ?
+
+PROF : Oui. D'ici là, vous pouvez réfléchir et me reposer des questions sur le projet. S'il n'y a pas d'autres questions, je vous laisse.
+
+ÉTUDIANT : Monsieur, pour le TP, est-ce qu'on doit le rendre la semaine prochaine ?
+
+PROF : Oui, oui, si vous voulez. Alors je vous laisse. Bonne journée.
+
+ÉTUDIANTS : Merci, bonne journée.

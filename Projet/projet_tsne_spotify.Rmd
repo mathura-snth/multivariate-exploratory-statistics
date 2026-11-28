@@ -1,0 +1,447 @@
+---
+title: "Réduction de dimensionnalité avec t-SNE"
+subtitle: "Cartographier la musique : application aux morceaux Spotify"
+author: "Prénom NOM"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: false
+    theme: flatly
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.path = "figures/", dev = "png", dpi = 150)
+```
+
+**Plan (5 étapes)**
+
+| Étape | Contenu | Question de l'énoncé |
+|---|---|---|
+| 0 | Comprendre t-SNE (simple puis détaillé) | *Quel est le principe ? Comment l'expliquer ?* |
+| 1 | Données synthétiques : t-SNE retrouve-t-il des groupes cachés ? | *Données synthétiques pour présenter la méthode* |
+| 2 | Données réelles (Spotify) : t-SNE vs PCA vs MDS vs UMAP | *Données réelles pour évaluer la méthode* |
+| 3 | Tableau des critères d'évaluation | *Critères d'évaluation, performance* |
+| 4 | Effet de la perplexité | *Avantages / inconvénients* |
+| 5 | Reproductibilité (plusieurs graines) | *Mes expériences sont-elles reproductibles ?* |
+
+Toutes les figures sont enregistrées automatiquement dans le dossier `figures/` (pour le poster et le PowerPoint).
+
+**Installation (une seule fois)** :
+```r
+install.packages(c("Rtsne", "uwot", "cluster", "class", "rmarkdown"))
+```
+
+# Étape 0 — Comprendre t-SNE
+
+## Version simple (pour un étudiant de L1)
+
+Imagine que chaque donnée est une personne dans une très grande salle à **9 dimensions** (impossible à dessiner).
+On veut faire un **plan en 2D** de la salle, sur une feuille de papier.
+
+t-SNE ne cherche pas à garder *toutes* les distances. Il cherche surtout à garder **qui est voisin de qui** :
+
+1. Dans la grande salle, chaque personne regarde qui est proche d'elle : elle donne une « note d'amitié » forte à ses voisins proches, faible aux autres.
+2. On pose tout le monde au hasard sur la feuille.
+3. On déplace petit à petit les points sur la feuille pour que les « notes d'amitié » sur la feuille ressemblent à celles de la grande salle.
+
+Résultat : les points qui se ressemblent forment des **groupes** bien visibles.
+
+## Version détaillée (pour un étudiant de M2)
+
+Soit $x_1, \dots, x_n \in \mathbb{R}^D$. On cherche $y_1, \dots, y_n \in \mathbb{R}^2$.
+
+**1. Similarités dans l'espace d'origine** (noyau gaussien) :
+$$p_{j|i} = \frac{\exp(-\|x_i - x_j\|^2 / 2\sigma_i^2)}{\sum_{k \neq i} \exp(-\|x_i - x_k\|^2 / 2\sigma_i^2)}, \qquad p_{ij} = \frac{p_{j|i} + p_{i|j}}{2n}$$
+Chaque $\sigma_i$ est choisi pour que la distribution $P_i$ ait une **perplexité** fixée : $\text{Perp}(P_i) = 2^{H(P_i)}$, soit environ le « nombre effectif de voisins » (typiquement 5 à 50).
+
+**2. Similarités dans l'espace 2D** (loi de Student à 1 degré de liberté, à queue lourde) :
+$$q_{ij} = \frac{(1 + \|y_i - y_j\|^2)^{-1}}{\sum_{k \neq l} (1 + \|y_k - y_l\|^2)^{-1}}$$
+La queue lourde résout le **problème d'encombrement** (*crowding problem*) : des points modérément éloignés peuvent être placés loin en 2D, ce qui sépare bien les groupes.
+
+**3. Fonction de coût** : divergence de Kullback-Leibler, minimisée par descente de gradient :
+$$C = KL(P \| Q) = \sum_{i \neq j} p_{ij} \log \frac{p_{ij}}{q_{ij}}, \qquad \frac{\partial C}{\partial y_i} = 4 \sum_j (p_{ij} - q_{ij})(y_i - y_j)(1 + \|y_i - y_j\|^2)^{-1}$$
+
+**Algorithme**
+
+1. Calculer les $p_{ij}$ (recherche binaire de $\sigma_i$ pour la perplexité choisie).
+2. Initialiser $Y$ (aléatoire ou par PCA).
+3. Descente de gradient avec *early exaggeration* (on multiplie $P$ par environ 12 au début pour former les groupes), puis optimisation normale.
+4. Complexité : $O(n^2)$ en version naïve, $O(n \log n)$ avec l'approximation Barnes-Hut (utilisée par le package `Rtsne`, paramètre `theta`).
+
+**Référence** : van der Maaten & Hinton (2008), *Visualizing Data using t-SNE*, JMLR 9.
+
+```{r packages}
+library(Rtsne)    # t-SNE (implémentation Barnes-Hut de van der Maaten)
+library(uwot)     # UMAP
+library(cluster)  # silhouette
+library(class)    # k plus proches voisins
+
+SEED <- 42        # graine fixe : résultats reproductibles
+dir.create("figures", showWarnings = FALSE)
+```
+
+```{r fonctions}
+# Palette de 10 couleurs (une par classe)
+couleurs <- c("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
+              "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf")
+
+# Dessine un nuage de points 2D coloré par classe
+plot_embedding <- function(Y, labels, titre) {
+  plot(Y, col = couleurs[as.integer(factor(labels))], pch = 16, cex = 0.5,
+       main = titre, xlab = "", ylab = "", xaxt = "n", yaxt = "n")
+}
+
+# Trustworthiness (Venna & Kaski, 2001) : les voisins en 2D sont-ils de vrais voisins ?
+# T(k) = 1 - 2 / (n k (2n - 3k - 1)) * somme des (rang_original(i,j) - k)
+#        pour les j voisins de i en 2D mais PAS voisins de i dans l'espace d'origine
+trustworthiness <- function(X_orig, Y, k = 10) {
+  n <- nrow(X_orig)
+  D_orig <- as.matrix(dist(X_orig))
+  D_2d   <- as.matrix(dist(Y))
+  diag(D_orig) <- Inf; diag(D_2d) <- Inf
+  rang_orig <- t(apply(D_orig, 1, rank, ties.method = "first"))  # rang de j vu depuis i
+  penalite <- 0
+  for (i in 1:n) {
+    voisins_2d <- order(D_2d[i, ])[1:k]
+    r <- rang_orig[i, voisins_2d]
+    penalite <- penalite + sum(r[r > k] - k)
+  }
+  1 - 2 / (n * k * (2 * n - 3 * k - 1)) * penalite
+}
+
+# MDS métrique par l'algorithme SMACOF (de Leeuw, 1977), comme dans scikit-learn.
+# On minimise le stress = somme des (distance d'origine - distance en 2D)^2
+# par des « transformations de Guttman » successives, en partant du MDS classique.
+mds_smacof <- function(D, k = 2, n_iter = 300, tol = 1e-5) {
+  D <- as.matrix(D); n <- nrow(D)
+  Y <- cmdscale(D, k)                      # départ : MDS classique
+  stress_old <- Inf
+  for (it in 1:n_iter) {
+    dY <- as.matrix(dist(Y)); dY[dY == 0] <- 1e-12
+    stress <- sum((D - dY)^2) / 2
+    if (abs(stress_old - stress) / stress < tol) break
+    stress_old <- stress
+    B <- -D / dY; diag(B) <- 0; diag(B) <- -rowSums(B)
+    Y <- B %*% Y / n                       # transformation de Guttman
+  }
+  Y
+}
+
+# Calcule les 3 critères d'évaluation d'une projection 2D
+evaluer <- function(X_orig, Y, labels) {
+  c(Trustworthiness = trustworthiness(X_orig, Y),
+    # Silhouette : les classes forment-elles des groupes séparés en 2D ? (-1 à 1)
+    Silhouette = mean(silhouette(as.integer(factor(labels)), dist(Y))[, "sil_width"]),
+    # Précision 5-NN (validation croisée leave-one-out) sur les coordonnées 2D
+    `Précision k-NN` = mean(knn.cv(Y, factor(labels), k = 5) == labels))
+}
+
+# Met un nombre au format français (virgule décimale) pour le texte
+fmt <- function(x, d = 3) formatC(x, format = "f", digits = d, decimal.mark = ",")
+```
+
+# Étape 1 — Données synthétiques : t-SNE retrouve-t-il des groupes cachés ?
+
+On fabrique **1 000 points en 50 dimensions**, répartis en **6 groupes** (on connaît donc la « bonne réponse »).
+Les groupes ont des dispersions différentes (écart-type de 1 à 4).
+Question : en 2D, est-ce qu'on voit les 6 groupes ?
+
+```{r donnees-synthetiques}
+set.seed(SEED)
+ecarts_types <- c(1, 2, 3, 1.5, 2.5, 4)
+centres <- matrix(runif(6 * 50, -10, 10), nrow = 6)   # 6 centres en 50 dimensions
+groupe  <- rep(1:6, length.out = 1000)
+X_syn   <- centres[groupe, ] + matrix(rnorm(1000 * 50), ncol = 50) * ecarts_types[groupe]
+dim(X_syn)   # 1000 points, 50 dimensions
+```
+
+```{r 1_synthetique, fig.width=11, fig.height=5}
+set.seed(SEED)
+Y_syn_pca  <- prcomp(X_syn)$x[, 1:2]
+Y_syn_tsne <- Rtsne(X_syn, dims = 2, perplexity = 30, pca = FALSE)$Y
+
+par(mfrow = c(1, 2))
+plot_embedding(Y_syn_pca,  groupe, "PCA (linéaire)")
+plot_embedding(Y_syn_tsne, groupe, "t-SNE (perplexité 30)")
+```
+
+**À observer** : ici les 6 groupes sont assez éloignés les uns des autres, donc PCA et t-SNE les séparent tous les deux.
+La différence est ailleurs : PCA conserve les **tailles** des groupes (certains sont très étalés, d'autres très serrés),
+alors qu'en t-SNE les 6 groupes ont **tous à peu près la même taille**.
+
+**Piège important** : t-SNE ne conserve ni la taille des groupes, ni les distances entre groupes.
+On ne peut donc pas conclure, sur un graphique t-SNE, qu'un groupe est « plus dispersé » ou « plus éloigné » qu'un autre.
+
+# Étape 2 — Données réelles : morceaux Spotify
+
+**Jeu de données** : *Spotify Tracks Dataset* (Kaggle, Maharshi Pandya, 2022),
+https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset. Télécharge le fichier `dataset.csv` et place-le à côté de ce fichier `.Rmd`.
+
+- **114 000 morceaux**, répartis en **114 genres** (1 000 morceaux par genre)
+- pour chaque morceau, Spotify fournit des **caractéristiques audio** calculées automatiquement
+- le **genre** est connu, ce qui permet d'**évaluer** objectivement les projections : est-ce que les morceaux d'un même genre restent ensemble ?
+
+**Les 9 variables utilisées** (donc **9 dimensions**) :
+
+| Variable | Signification | Valeurs |
+|---|---|---|
+| `danceability` | facilité à danser dessus | 0 à 1 |
+| `energy` | intensité, activité | 0 à 1 |
+| `loudness` | volume moyen | dB (environ −60 à 0) |
+| `speechiness` | présence de paroles parlées | 0 à 1 |
+| `acousticness` | morceau acoustique (non électronique) | 0 à 1 |
+| `instrumentalness` | absence de voix | 0 à 1 |
+| `liveness` | enregistré en public | 0 à 1 |
+| `valence` | humeur positive / joyeuse | 0 à 1 |
+| `tempo` | vitesse | BPM |
+
+**Prétraitement**
+
+1. On supprime les lignes incomplètes et les **doublons** (un même morceau peut apparaître dans plusieurs genres).
+2. On garde **6 genres contrastés** : classical, country, edm, hip-hop, jazz, metal. Avec les 114 genres, beaucoup se ressemblent trop (par exemple « alt-rock » et « alternative ») et le graphique serait illisible.
+3. On tire au hasard **300 morceaux par genre**, soit 1 800 morceaux. t-SNE, MDS et la trustworthiness calculent des distances entre toutes les paires de points : avec 114 000 morceaux, ce serait beaucoup trop lent et trop gourmand en mémoire.
+4. On **standardise** chaque variable (moyenne 0, écart-type 1), sinon `tempo` (environ 120) et `loudness` (environ −8) écraseraient les variables entre 0 et 1.
+
+**Méthodes comparées** :
+
+- **PCA** : linéaire, rapide, la référence classique
+- **MDS métrique** (algorithme SMACOF, codé dans la fonction `mds_smacof`) : cherche à conserver les distances entre **tous** les points. *Remarque : le MDS « classique » (`cmdscale`) avec la distance euclidienne donne exactement le même résultat que la PCA ; on utilise donc le MDS métrique, qui minimise directement l'écart entre les distances.*
+- **t-SNE** : non linéaire, conserve les voisinages locaux (la méthode étudiée)
+- **UMAP** : non linéaire, plus récent, concurrent direct de t-SNE
+
+```{r chargement}
+spotify <- read.csv("dataset.csv")
+cat("Taille du fichier complet :", dim(spotify), "\n")
+
+variables <- c("danceability", "energy", "loudness", "speechiness", "acousticness",
+               "instrumentalness", "liveness", "valence", "tempo")
+genres <- c("classical", "country", "edm", "hip-hop", "jazz", "metal")
+
+spotify <- na.omit(spotify)                                  # lignes incomplètes
+spotify <- spotify[spotify$track_genre %in% genres, ]        # 6 genres
+spotify <- spotify[!duplicated(spotify$track_id), ]          # doublons (après le choix des genres)
+table(spotify$track_genre)                                   # morceaux disponibles par genre
+
+set.seed(SEED)
+echantillon <- do.call(rbind, lapply(split(spotify, spotify$track_genre),
+                                     function(g) g[sample(nrow(g), 300), ]))
+X <- as.matrix(echantillon[, variables])
+y <- echantillon$track_genre
+cat("Taille de l'échantillon :", dim(X), "\n")
+table(y)
+```
+
+```{r 2_variables_par_genre, fig.width=15, fig.height=6}
+# Distribution de chaque variable selon le genre
+par(mfrow = c(2, 5), mar = c(6, 3, 2.5, 1))
+for (v in variables) {
+  boxplot(X[, v] ~ y, col = couleurs[1:6], main = v, xlab = "", ylab = "",
+          las = 2, cex.axis = 0.9, outline = FALSE)
+}
+```
+
+**À observer** : certains genres se distinguent nettement sur une seule variable (classical : `acousticness` élevée et `energy` faible ; metal : `energy` très élevée et `acousticness` quasi nulle ; hip-hop : `speechiness` élevée).
+D'autres se ressemblent beaucoup (country, edm et hip-hop ont des `energy` et `danceability` proches) : on s'attend à ce qu'ils se mélangent un peu en 2D.
+
+```{r pretraitement}
+X_scaled <- scale(X)            # standardisation
+```
+
+```{r projections}
+temps <- c(); projections <- list()
+
+t0 <- Sys.time()
+projections[["PCA"]] <- prcomp(X_scaled)$x[, 1:2]
+temps["PCA"] <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+
+t0 <- Sys.time()
+projections[["MDS"]] <- mds_smacof(dist(X_scaled), k = 2)
+temps["MDS"] <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+
+set.seed(SEED); t0 <- Sys.time()
+projections[["t-SNE"]] <- Rtsne(X_scaled, dims = 2, perplexity = 30, pca = FALSE,
+                                check_duplicates = FALSE)$Y
+temps["t-SNE"] <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+
+set.seed(SEED); t0 <- Sys.time()
+projections[["UMAP"]] <- umap(X_scaled, n_neighbors = 15, min_dist = 0.1, n_threads = 1)
+temps["UMAP"] <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+
+round(temps, 2)
+```
+
+```{r 3_comparaison_methodes, fig.width=20, fig.height=5.5}
+par(mfrow = c(1, 4), oma = c(0, 0, 0, 6))
+for (nom in names(projections)) plot_embedding(projections[[nom]], y, nom)
+par(fig = c(0, 1, 0, 1), oma = c(0, 0, 0, 0), mar = c(0, 0, 0, 0), new = TRUE)
+plot(0, 0, type = "n", bty = "n", xaxt = "n", yaxt = "n")
+legend("right", legend = levels(factor(y)), col = couleurs, pch = 16, title = "Genre", bty = "n", cex = 1.3)
+```
+
+# Étape 3 — Critères d'évaluation
+
+| Critère | Ce qu'il mesure | Intervalle |
+|---|---|---|
+| **Trustworthiness** (k = 10) | Les voisins en 2D sont-ils de vrais voisins dans l'espace d'origine ? (conservation locale) | 0 à 1 (1 = parfait) |
+| **Silhouette** | Les 6 genres forment-ils des groupes compacts et séparés en 2D ? | −1 à 1 |
+| **Précision k-NN** | Un classifieur 5-NN sur les coordonnées 2D retrouve-t-il le genre ? (leave-one-out) | 0 à 1 |
+| **Temps** | Coût de calcul | secondes |
+
+On ajoute une **référence** : la précision k-NN sur toutes les dimensions d'origine (sans réduction).
+
+```{r tableau}
+tableau <- t(sapply(projections, function(Y) evaluer(X_scaled, Y, y)))
+tableau <- cbind(tableau, `Temps (s)` = temps[rownames(tableau)])
+ref <- mean(knn.cv(X_scaled, factor(y), k = 5) == y)
+cat(sprintf("Référence : précision k-NN dans l'espace d'origine = %.3f\n", ref))
+knitr::kable(round(tableau, 3))
+```
+
+```{r 4_metriques, fig.width=18, fig.height=4.5}
+par(mfrow = c(1, 4))
+cols <- c("#4C72B0", "#8172B2", "#55A868", "#C44E52")
+for (critere in colnames(tableau)) {
+  b <- barplot(tableau[, critere], col = cols, main = critere,
+               ylim = c(0, max(tableau[, critere]) * 1.15))
+  text(b, tableau[, critere], sprintf("%.2f", tableau[, critere]), pos = 3)
+  if (critere == "Précision k-NN") abline(h = ref, lty = 2, col = "gray40")
+}
+```
+
+# Étape 4 — Effet de la perplexité
+
+La perplexité correspond à peu près au **nombre de voisins** que chaque point « regarde ».
+
+- trop petite : t-SNE ne voit que des voisins très proches, les groupes éclatent en petits paquets
+- trop grande : t-SNE regarde trop loin, les groupes se rapprochent
+
+```{r 5_perplexite, fig.width=20, fig.height=5.5}
+perplexites <- c(2, 5, 30, 100)
+res_perp <- list()
+par(mfrow = c(1, 4))
+for (p in perplexites) {
+  set.seed(SEED)
+  Y <- Rtsne(X_scaled, dims = 2, perplexity = p, pca = FALSE, check_duplicates = FALSE)$Y
+  s <- evaluer(X_scaled, Y, y)
+  res_perp[[as.character(p)]] <- s
+  plot_embedding(Y, y, sprintf("perplexité = %d\ntrustworthiness = %.3f", p, s["Trustworthiness"]))
+}
+```
+
+```{r tableau-perplexite}
+mat_perp <- do.call(rbind, res_perp)
+knitr::kable(round(mat_perp, 3), caption = "Scores selon la perplexité")
+```
+
+# Étape 5 — Reproductibilité
+
+t-SNE est une méthode **aléatoire** : le résultat dépend du point de départ de l'optimisation.
+
+- Initialisation **aléatoire** (par défaut dans `Rtsne`) : le dessin dépend de la graine (`set.seed`).
+- Initialisation **PCA** (option `Y_init`, recommandée par Kobak & Berens, 2019) : on part de la projection PCA, le résultat est plus stable.
+
+On relance t-SNE avec 5 graines différentes, pour les deux initialisations.
+Les **dessins** peuvent changer (rotation, position des groupes), mais les **scores** doivent rester stables si la méthode est fiable.
+
+```{r 6_reproductibilite, fig.width=15, fig.height=5.5}
+graines <- 0:4
+Y_pca_init <- prcomp(X_scaled)$x[, 1:2]
+Y_pca_init <- Y_pca_init / sd(Y_pca_init[, 1]) * 1e-4   # mise à l'échelle conseillée
+
+res_repro <- data.frame()
+par(mfrow = c(1, 3))
+for (init in c("aléatoire", "PCA")) {
+  for (g in graines) {
+    set.seed(g)
+    if (init == "aléatoire") {
+      Y <- Rtsne(X_scaled, dims = 2, perplexity = 30, pca = FALSE, check_duplicates = FALSE)$Y
+      if (g < 3) plot_embedding(Y, y, sprintf("t-SNE, init aléatoire, graine = %d", g))
+    } else {
+      Y <- Rtsne(X_scaled, dims = 2, perplexity = 30, pca = FALSE, check_duplicates = FALSE,
+                 Y_init = Y_pca_init)$Y
+    }
+    res_repro <- rbind(res_repro, data.frame(Initialisation = init, Graine = g,
+                                             t(evaluer(X_scaled, Y, y)), check.names = FALSE))
+  }
+}
+```
+
+```{r tableau-repro}
+moy <- aggregate(. ~ Initialisation, data = res_repro[, -2], FUN = mean)
+et  <- aggregate(. ~ Initialisation, data = res_repro[, -2], FUN = sd)
+resume <- data.frame(Initialisation = moy$Initialisation,
+                     sapply(names(moy)[-1], function(c) sprintf("%.3f ± %.3f", moy[[c]], et[[c]])),
+                     check.names = FALSE)
+knitr::kable(resume, caption = "Moyenne ± écart-type sur 5 graines")
+```
+
+```{r valeurs-conclusion, include=FALSE}
+# Toutes les valeurs citées dans la conclusion sont lues ici, dans les tableaux ci-dessus.
+tw   <- tableau[, "Trustworthiness"]
+sil  <- tableau[, "Silhouette"]
+knn  <- tableau[, "Précision k-NN"]
+meilleure_tw  <- names(which.max(tw))
+classement_tw <- paste(names(sort(tw, decreasing = TRUE)), collapse = " > ")
+ecart_knn_ref <- knn["t-SNE"] - ref
+perp_min <- rownames(mat_perp)[which.min(mat_perp[, "Trustworthiness"])]
+sd_max_alea <- max(et[et$Initialisation == "aléatoire", -1])
+sd_max_pca  <- max(et[et$Initialisation == "PCA", -1])
+```
+
+# Conclusions
+
+*(Tous les chiffres ci-dessous sont calculés automatiquement par ce document : `r R.version.string`, Rtsne `r as.character(packageVersion("Rtsne"))`, uwot `r as.character(packageVersion("uwot"))`.)*
+
+**1. t-SNE est-il performant ?** Pour **conserver les voisinages**, la meilleure trustworthiness est obtenue par **`r meilleure_tw`**. Classement : `r classement_tw`.
+
+- trustworthiness de t-SNE : **`r fmt(tw["t-SNE"])`**, contre `r fmt(tw["PCA"])` pour PCA, `r fmt(tw["MDS"])` pour MDS et `r fmt(tw["UMAP"])` pour UMAP ;
+- précision k-NN en 2D de t-SNE : **`r fmt(knn["t-SNE"])`**, contre `r fmt(ref)` dans l'espace d'origine à 9 dimensions (écart : `r fmt(ecart_knn_ref)`).
+
+**2. Les genres se séparent-ils ?** Regarde la figure de l'étape 2 et les silhouettes ci-dessous, puis garde (ou reformule) les phrases qui correspondent à ce que tu vois :
+
+- silhouette de t-SNE : **`r fmt(sil["t-SNE"])`** (PCA : `r fmt(sil["PCA"])`, MDS : `r fmt(sil["MDS"])`, UMAP : `r fmt(sil["UMAP"])`). Une valeur proche de 0 signifie que les genres se chevauchent ; plus elle est proche de 1, mieux ils sont séparés ;
+- un classifieur 5-NN ne retrouve le bon genre que dans **`r round(100 * ref)` %** des cas, même dans l'espace d'origine : les 9 variables ne suffisent pas à définir un genre ;
+- *(à vérifier sur la figure)* classical forme-t-il un groupe isolé ? Quels genres se mélangent ? Utilise les boxplots pour l'expliquer (`acousticness`, `energy`, `speechiness`…).
+
+Si les genres se mélangent, ce n'est pas un échec de t-SNE : t-SNE montre fidèlement que **les 9 caractéristiques audio ne suffisent pas à définir un genre musical**.
+Un genre dépend aussi de la culture, de l'époque, des instruments, des paroles… qui ne sont pas dans ces variables.
+C'est une différence importante avec le cas des données synthétiques (étape 1), où les groupes existaient vraiment.
+
+**3. Comparaison avec UMAP** : trustworthiness `r fmt(tw["UMAP"])` (t-SNE : `r fmt(tw["t-SNE"])`), précision k-NN `r fmt(knn["UMAP"])` (t-SNE : `r fmt(knn["t-SNE"])`), temps `r fmt(temps["UMAP"], 1)` s contre `r fmt(temps["t-SNE"], 1)` s. *(Compare aussi la forme des deux nuages sur la figure.)*
+
+**4. Avantages de t-SNE**
+
+- bon pour **voir** la structure locale des données (qui ressemble à qui) ;
+- révèle les groupes quand ils existent et le mélange quand ils n'existent pas ;
+- peu de paramètres (surtout la perplexité) : entre 2 et 100, la trustworthiness varie de `r fmt(min(mat_perp[, "Trustworthiness"]))` à `r fmt(max(mat_perp[, "Trustworthiness"]))` (la plus faible pour la perplexité `r perp_min`).
+
+**5. Inconvénients et pièges**
+
+- la **taille** des groupes et les **distances entre groupes** n'ont pas de sens (étape 1) ;
+- le résultat **dépend de la perplexité** (voir le tableau de l'étape 4) et de l'initialisation ;
+- **pas de projection de nouveaux morceaux** : impossible d'ajouter une nouvelle chanson sur la carte sans tout recalculer ;
+- calcul de distances entre toutes les paires : on a dû se limiter à **`r nrow(X)` morceaux** sur 114 000 ;
+- MDS très lent : `r fmt(temps["MDS"], 1)` s contre `r fmt(temps["t-SNE"], 1)` s pour t-SNE.
+
+**6. Reproductibilité** : sur 5 graines, l'écart-type maximal des scores est de **`r fmt(sd_max_alea)`** avec une initialisation aléatoire et de **`r fmt(sd_max_pca)`** avec une initialisation PCA (voir le tableau de l'étape 5).
+L'échantillon de `r nrow(X)` morceaux est tiré avec une graine fixe (`set.seed(42)`), et les versions des packages sont listées par `sessionInfo()` ci-dessous.
+
+**7. Ce que j'ai appris** : *(à compléter avec tes propres mots)*
+
+# Références
+
+- van der Maaten, L. & Hinton, G. (2008). *Visualizing Data using t-SNE*. Journal of Machine Learning Research, 9, 2579–2605.
+- Wattenberg, M., Viégas, F. & Johnson, I. (2016). *How to Use t-SNE Effectively*. Distill. https://distill.pub/2016/misread-tsne/
+- Kobak, D. & Berens, P. (2019). *The art of using t-SNE for single-cell transcriptomics*. Nature Communications, 10, 5416.
+- McInnes, L., Healy, J. & Melville, J. (2018). *UMAP: Uniform Manifold Approximation and Projection*. arXiv:1802.03426.
+- Venna, J. & Kaski, S. (2001). *Neighborhood preservation in nonlinear projection methods*. ICANN.
+- Pandya, M. (2022). *Spotify Tracks Dataset*. Kaggle. https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset
+- de Leeuw, J. (1977). *Applications of convex analysis to multidimensional scaling* (algorithme SMACOF).
+- Packages R : `Rtsne` (Krijthe), `uwot` (Melville), `cluster`, `class`.
+
+```{r session}
+sessionInfo()   # versions utilisées (reproductibilité)
+```
